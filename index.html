@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f3eb">
+  <meta name="description" content="A cozy animal Sudoku puzzle. Fill every row, column, and square with all four animals.">
+  <title>Bhowdoku — A little animal Sudoku</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="script.js" defer></script>
+</head>
+<body>
+  <main class="game-shell">
+    <header class="topbar">
+      <a class="brand" href="." aria-label="Bhowdoku home"><span class="brand-mark" aria-hidden="true">B</span><span>BHOWDOKU</span></a>
+      <span class="edition">A LITTLE ANIMAL SUDOKU</span>
+    </header>
+    <section class="game-card" aria-labelledby="game-title">
+      <div class="intro">
+        <p class="eyebrow">A LITTLE PAUSE FOR YOUR BRAIN</p>
+        <h1 id="game-title">Find their place.</h1>
+        <p class="instructions">Give every animal a home in each row, column, and square.</p>
+      </div>
+      <div class="puzzle-layout">
+        <div class="board-wrap">
+          <div id="board" class="board" role="grid" aria-label="Animal Sudoku board" aria-describedby="game-status"></div>
+          <p class="board-note"><span class="note-dot" aria-hidden="true"></span>Some animals are already settled in</p>
+        </div>
+        <div class="controls">
+          <fieldset class="animal-picker"><legend>Choose an animal</legend><div id="animal-buttons" class="animal-buttons"></div></fieldset>
+          <div class="control-divider"></div>
+          <p id="game-status" class="status" role="status" aria-live="polite">Pick an empty square, then choose an animal.</p>
+          <div class="utility-buttons">
+            <button id="hint-button" class="utility-button hint-button" type="button"><span aria-hidden="true">✦</span> Hint <span id="hints-left" class="hint-count">3 left</span></button>
+            <button id="restart-button" class="utility-button restart-button" type="button"><span aria-hidden="true">↺</span> Start over</button>
+          </div>
+        </div>
+      </div>
+      <div id="completion" class="completion" hidden><span class="completion-icon" aria-hidden="true">✦</span><div><strong>Lovely work!</strong><span>Every animal found its place.</span></div></div>
+    </section>
+    <footer class="footer"><span>Take your time. Every square counts.</span><span>MADE FOR A QUIET MOMENT <span aria-hidden="true">♡</span></span></footer>
+  </main>
+</body>
+</html>
