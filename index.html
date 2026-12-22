@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f7f3eb">
-  <meta name="description" content="A cozy animal Sudoku puzzle. Fill every row, column, and square with all four animals.">
+  <meta name="description" content="A cozy, progressive animal Sudoku puzzle. Play through larger boards and welcome new animal friends.">
   <title>Bhowdoku — A little animal Sudoku</title>
   <link rel="stylesheet" href="style.css">
   <script src="script.js" defer></script>
@@ -19,7 +19,15 @@
       <div class="intro">
         <p class="eyebrow">A LITTLE PAUSE FOR YOUR BRAIN</p>
         <h1 id="game-title">Find their place.</h1>
-        <p class="instructions">Give every animal a home in each row, column, and square.</p>
+        <p class="instructions">Give every animal a home in each row, column, and region.</p>
+        <div class="level-summary">
+          <span id="level-indicator" class="level-indicator">LEVEL 1</span>
+          <span id="progress-text" class="progress-text">1 / 10 in this board set</span>
+        </div>
+        <div class="progress-track" role="progressbar" aria-label="Progress through current board set" aria-valuemin="0" aria-valuemax="10" aria-valuenow="1">
+          <span id="progress-fill" class="progress-fill"></span>
+        </div>
+        <p id="unlock-notice" class="unlock-notice" aria-live="polite" hidden></p>
       </div>
       <div class="puzzle-layout">
         <div class="board-wrap">
@@ -36,7 +44,11 @@
           </div>
         </div>
       </div>
-      <div id="completion" class="completion" hidden><span class="completion-icon" aria-hidden="true">✦</span><div><strong>Lovely work!</strong><span>Every animal found its place.</span></div></div>
+      <div id="completion" class="completion" hidden>
+        <span class="completion-icon" aria-hidden="true">✦</span>
+        <div class="completion-copy"><strong>Lovely work!</strong><span id="completion-message">Every animal found its place.</span></div>
+        <button id="next-level-button" class="next-level-button" type="button">Next level <span aria-hidden="true">→</span></button>
+      </div>
     </section>
     <footer class="footer"><span>Take your time. Every square counts.</span><span>MADE FOR A QUIET MOMENT <span aria-hidden="true">♡</span></span></footer>
   </main>

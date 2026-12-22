@@ -6,6 +6,42 @@
 @media(max-width:360px){.game-shell{width:min(100% - 18px,340px)}.game-card{padding-right:13px;padding-left:13px}.board{gap:4px;padding:6px}.cell{border-radius:8px}.animal-name{font-size:8px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
 
-/* Slightly wider gutters make each 2×2 region easy to spot. */
-.cell:nth-child(2),.cell:nth-child(6),.cell:nth-child(10),.cell:nth-child(14){margin-right:5px}
-.cell:nth-child(n+9):nth-child(-n+12){margin-top:5px}
+/* Dynamic board and progression styles build on the original cream-and-brown theme. */
+.game-card{width:min(100%,920px)}
+.level-summary{display:flex;align-items:center;justify-content:center;gap:12px;margin:19px 0 8px}
+.level-indicator{color:var(--brown-dark);font-size:12px;font-weight:700;letter-spacing:.11em}
+.progress-text{color:var(--muted);font-size:10px}
+.progress-track{width:min(100%,240px);height:5px;margin:0 auto;border-radius:9px;background:#eee8df;overflow:hidden}
+.progress-fill{display:block;width:10%;height:100%;border-radius:inherit;background:#b9a285;transition:width .25s ease}
+.unlock-notice{margin:12px auto 0;padding:7px 12px;width:fit-content;border:1px solid #dce6d6;border-radius:999px;background:#eff4eb;color:#526a4c;font-size:10px}
+.unlock-notice[hidden]{display:none}
+.puzzle-layout{grid-template-columns:minmax(0,540px) minmax(210px,270px)}
+.board-wrap{max-width:540px}
+.board{grid-template-columns:repeat(var(--board-size,4),minmax(0,1fr));grid-template-rows:repeat(var(--board-size,4),minmax(0,1fr));gap:3px;padding:7px}
+.cell{min-width:0;min-height:0;margin:0!important;border-radius:clamp(3px,1.4vw,11px)}
+.cell.region-right{margin-right:4px!important}
+.cell.region-bottom{margin-bottom:4px!important}
+.animal-emoji{font-size:clamp(12px,3.5vw,37px)}
+.fixed .animal-emoji{font-size:clamp(12px,3.2vw,34px)}
+.animal-buttons{grid-template-columns:repeat(auto-fit,minmax(58px,1fr));gap:7px}
+.animal-button{min-height:54px;justify-content:center;gap:6px;padding:6px}
+.completion{flex-wrap:wrap;max-width:600px}
+.completion-copy{display:grid;gap:3px}
+.next-level-button{min-height:38px;margin-left:auto;padding:0 15px;border:0;border-radius:10px;background:#6f8a65;color:white;font-size:11px;font-weight:700;cursor:pointer;transition:background .14s ease,transform .14s ease}
+.next-level-button:hover{transform:translateY(-1px);background:#5e7855}
+@media(max-width:620px){
+  .game-card{width:100%}
+  .puzzle-layout{grid-template-columns:minmax(0,1fr);gap:22px}
+  .board-wrap{width:min(100%,520px)}
+  .board{gap:2px;padding:5px}
+  .cell.region-right{margin-right:3px!important}
+  .cell.region-bottom{margin-bottom:3px!important}
+  .animal-buttons{grid-template-columns:repeat(auto-fit,minmax(54px,1fr))}
+  .animal-button{min-height:52px;flex-direction:column;gap:3px}
+  .animal-button .animal-emoji{font-size:22px}
+  .animal-name{font-size:9px}
+  .completion{gap:9px;padding:12px}
+  .completion-copy{flex:1 1 130px}
+  .next-level-button{margin-left:0}
+}
+@media(max-width:360px){.game-shell{width:min(100% - 18px,340px)}.game-card{padding-right:10px;padding-left:10px}.cell{border-radius:3px}}
