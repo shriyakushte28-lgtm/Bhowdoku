@@ -1,4 +1,4 @@
-/* Animal display data is kept apart from the Sudoku and progression logic. */
+/* Animal assets can replace emoji values without changing puzzle rules. */
 const ANIMALS = Object.freeze([
   { id: 'dog', name: 'Dog', emoji: '🐶' },
   { id: 'cat', name: 'Cat', emoji: '🐱' },
@@ -11,19 +11,27 @@ const ANIMALS = Object.freeze([
   { id: 'lion', name: 'Lion', emoji: '🦁' },
   { id: 'koala', name: 'Koala', emoji: '🐨' },
 ]);
-
-const STAGES = Object.freeze([
-  { firstLevel: 1, lastLevel: 10, size: 4, boxRows: 2, boxColumns: 2, animalCount: 4 },
-  { firstLevel: 11, lastLevel: 20, size: 6, boxRows: 2, boxColumns: 3, animalCount: 6 },
-  { firstLevel: 21, lastLevel: 30, size: 9, boxRows: 3, boxColumns: 3, animalCount: 9 },
-  { firstLevel: 31, lastLevel: Infinity, size: 10, boxRows: 2, boxColumns: 5, animalCount: 10 },
+const CHALLENGE_TYPES = Object.freeze(['pawprint', 'mystery', 'perfect-paw', 'paw-trail']);
+const STREAK_REWARDS = Object.freeze([
+  { days: 3, id: 'bronze-paw', title: 'Bronze Paw', emoji: '🐾' },
+  { days: 7, id: 'silver-paw', title: 'Silver Paw', emoji: '🐾' },
+  { days: 14, id: 'golden-paw', title: 'Golden Paw', emoji: '🐾' },
+  { days: 30, id: 'special-animal', title: 'Special Animal', emoji: '🦊' },
+  { days: 50, id: 'rare-achievement', title: 'Rare Achievement', emoji: '✨' },
+  { days: 100, id: 'legendary-paw', title: 'Legendary Paw', emoji: '🐾' },
 ]);
+const CHALLENGE_REWARDS = Object.freeze({
+  pawprint: { id: 'pawprint-pro', title: 'Pawprint Pro', emoji: '🐾' },
+  mystery: { id: 'mystery-solver', title: 'Mystery Solver', emoji: '❔' },
+  'perfect-paw': { id: 'perfect-paw', title: 'Perfect Paw', emoji: '🌟' },
+  'paw-trail': { id: 'paw-trail-blazer', title: 'Paw Trailblazer', emoji: '🐾' },
+});
 
-/* The original, verified Level 1 puzzle is retained. */
 const LEVEL_ONE = Object.freeze({
   size: 4,
   boxRows: 2,
   boxColumns: 2,
+  animalIds: Object.freeze(['dog', 'cat', 'rabbit', 'elephant']),
   clues: Object.freeze([
     Object.freeze([1, 0, 0, 4]),
     Object.freeze([0, 4, 1, 0]),
@@ -38,10 +46,11 @@ const LEVEL_ONE = Object.freeze({
   ]),
 });
 
-const STORAGE_KEY = 'bhowdoku-progress-v2';
+const STORAGE_KEY = 'bhowdoku-player-v3';
 const HINT_LIMIT = 3;
 const boardElement = document.querySelector('#board');
 const buttonsElement = document.querySelector('#animal-buttons');
+const animalPickerLegend = document.querySelector('#animal-picker-legend');
 const statusElement = document.querySelector('#game-status');
 const completionElement = document.querySelector('#completion');
 const completionMessageElement = document.querySelector('#completion-message');
@@ -50,71 +59,136 @@ const progressText = document.querySelector('#progress-text');
 const progressTrack = document.querySelector('.progress-track');
 const progressFill = document.querySelector('#progress-fill');
 const unlockNotice = document.querySelector('#unlock-notice');
+const streakPill = document.querySelector('#streak-pill');
+const livesDisplay = document.querySelector('#lives-display');
+const challengePanel = document.querySelector('#challenge-panel');
+const challengeIcon = document.querySelector('#challenge-icon');
+const challengeTitle = document.querySelector('#challenge-title');
+const challengeDescription = document.querySelector('#challenge-description');
+const challengeProgress = document.querySelector('#challenge-progress');
+const collectionCount = document.querySelector('#collection-count');
+const streakStats = document.querySelector('#streak-stats');
+const saveModeNote = document.querySelector('#save-mode-note');
+const animalCollection = document.querySelector('#animal-collection');
+const badgeCollection = document.querySelector('#badge-collection');
+const gameOverPanel = document.querySelector('#game-over');
+const gameOverMessage = document.querySelector('#game-over-message');
+const retryButton = document.querySelector('#retry-button');
 const hintButton = document.querySelector('#hint-button');
 const hintsLeftElement = document.querySelector('#hints-left');
 const restartButton = document.querySelector('#restart-button');
 const nextLevelButton = document.querySelector('#next-level-button');
+const storage = new window.BhowdokuStorage();
 
-function getStage(level) {
-  return STAGES.find(stage => level >= stage.firstLevel && level <= stage.lastLevel);
+function levelConfig(level) {
+  const unlockedCount = Math.min(10, 4 + Math.floor((level - 1) / 10));
+  if (unlockedCount >= 9) return { size: 9, boxRows: 3, boxColumns: 3, unlockedCount };
+  if (unlockedCount >= 6) return { size: 6, boxRows: 2, boxColumns: 3, unlockedCount };
+  return { size: 4, boxRows: 2, boxColumns: 2, unlockedCount };
 }
 
-function animalsForLevel(level) {
-  return ANIMALS.slice(0, getStage(level).animalCount);
+function unlockedAnimalsForLevel(level) {
+  return ANIMALS.slice(0, levelConfig(level).unlockedCount);
 }
 
 function makeDefaultProgress() {
   return {
     currentLevel: 1,
-    highestUnlockedLevel: 1,
+    highestLevelReached: 1,
     unlockedAnimals: ANIMALS.slice(0, 4).map(animal => animal.id),
     completedLevels: [],
+    completedChallengeLevels: [],
+    unlockedBadges: [],
+    currentStreak: 0,
+    longestStreak: 0,
+    lastNormalPuzzleCompletionDate: null,
+    totalDaysPlayed: 0,
+    playedDateKeys: [],
+    nextChallengeLevel: null,
+    nextChallengeType: null,
+    challengeHistory: [],
     lastPuzzleSignature: '',
+    activePuzzleState: null,
   };
+}
+
+function cleanLevelList(levels) {
+  if (!Array.isArray(levels)) return [];
+  return [...new Set(levels.filter(level => Number.isInteger(level) && level > 0))].sort((a, b) => a - b);
 }
 
 function readProgress() {
   try {
-    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    if (!stored || typeof stored !== 'object') return makeDefaultProgress();
-    const currentLevel = Number.isInteger(stored.currentLevel) && stored.currentLevel > 0
-      ? stored.currentLevel : 1;
-    const highestUnlockedLevel = Math.max(currentLevel,
-      Number.isInteger(stored.highestUnlockedLevel) && stored.highestUnlockedLevel > 0
-        ? stored.highestUnlockedLevel : 1);
-    const unlockedCount = getStage(highestUnlockedLevel).animalCount;
-    return {
-      currentLevel,
-      highestUnlockedLevel,
-      unlockedAnimals: ANIMALS.slice(0, unlockedCount).map(animal => animal.id),
-      completedLevels: Array.isArray(stored.completedLevels)
-        ? [...new Set(stored.completedLevels.filter(level => Number.isInteger(level) && level > 0))]
-        : [],
-      lastPuzzleSignature: typeof stored.lastPuzzleSignature === 'string' ? stored.lastPuzzleSignature : '',
-    };
+    let raw = storage.getItem(STORAGE_KEY);
+    if (raw === null) {
+      const legacy = storage.getItem('bhowdoku-progress-v2');
+      if (legacy !== null) {
+        raw = legacy;
+        storage.setItem(STORAGE_KEY, legacy);
+      }
+    }
+    const saved = JSON.parse(raw);
+    if (!saved || typeof saved !== 'object') return makeDefaultProgress();
+    const currentLevel = Number.isInteger(saved.currentLevel) && saved.currentLevel > 0 ? saved.currentLevel : 1;
+    const highestLevelReached = Math.max(currentLevel,
+      Number.isInteger(saved.highestLevelReached) && saved.highestLevelReached > 0 ? saved.highestLevelReached :
+        (Number.isInteger(saved.highestUnlockedLevel) && saved.highestUnlockedLevel > 0 ? saved.highestUnlockedLevel : 1));
+    const defaults = makeDefaultProgress();
+    const progress = { ...defaults, ...saved, currentLevel, highestLevelReached };
+    progress.unlockedAnimals = ANIMALS.slice(0, levelConfig(highestLevelReached).unlockedCount).map(animal => animal.id);
+    progress.completedLevels = cleanLevelList(saved.completedLevels);
+    progress.completedChallengeLevels = cleanLevelList(saved.completedChallengeLevels);
+    progress.unlockedBadges = Array.isArray(saved.unlockedBadges) ? [...new Set(saved.unlockedBadges)] : [];
+    progress.challengeHistory = Array.isArray(saved.challengeHistory) ? saved.challengeHistory : [];
+    progress.playedDateKeys = Array.isArray(saved.playedDateKeys) ? [...new Set(saved.playedDateKeys)] : [];
+    progress.totalDaysPlayed = Math.max(Number(saved.totalDaysPlayed) || 0, progress.playedDateKeys.length);
+    if (!Number.isInteger(progress.nextChallengeLevel) || progress.nextChallengeLevel <= 0) {
+      progress.nextChallengeLevel = null;
+      progress.nextChallengeType = null;
+    }
+    if (typeof progress.lastPuzzleSignature !== 'string') progress.lastPuzzleSignature = '';
+    const missedDays = daysBetween(progress.lastNormalPuzzleCompletionDate, localDateKey());
+    if (missedDays !== null && missedDays > 1) progress.currentStreak = 0;
+    return progress;
   } catch {
     return makeDefaultProgress();
   }
 }
 
-let progress = readProgress();
-let activeLevel = progress.currentLevel;
-let puzzle;
-let grid;
+let progress = makeDefaultProgress();
+let activeLevel = 1;
+let puzzle = null;
+let grid = null;
 let selectedCell = null;
+let lives = 3;
 let hintsLeft = HINT_LIMIT;
 let gameWon = false;
+let gameOver = false;
+let challenge = null;
+let challengeState = null;
+let penalizedActions = new Set();
 let nextLevelTimer = null;
+
+function setStatus(message, tone = 'neutral') {
+  statusElement.textContent = message;
+  statusElement.dataset.tone = tone;
+}
 
 function saveProgress() {
   progress.unlockedAnimals = ANIMALS
-    .slice(0, getStage(progress.highestUnlockedLevel).animalCount)
+    .slice(0, levelConfig(progress.highestLevelReached).unlockedCount)
     .map(animal => animal.id);
+  progress.totalDaysPlayed = Math.max(progress.totalDaysPlayed, progress.playedDateKeys.length);
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
-  } catch {
-    setStatus('Progress could not be saved in this browser.', 'error');
+    storage.setItem(STORAGE_KEY, JSON.stringify(progress));
+  } catch (error) {
+    console.warn('Bhowdoku could not save progress:', error);
+    setStatus('Progress could not be saved in this session.', 'error');
   }
+}
+
+function randomInteger(min, max) {
+  return min + Math.floor(Math.random() * (max - min + 1));
 }
 
 function seededRandom(seed) {
@@ -145,12 +219,12 @@ function permutedIndices(groupCount, groupSize, random) {
 }
 
 function puzzleSignature(candidate) {
-  return `${candidate.size}:${candidate.clues.map(row => row.join('')).join('/')}`;
+  return `${candidate.size}:${candidate.animalIds.join(',')}:${candidate.clues.map(row => row.join('')).join('/')}`;
 }
 
 function verifyPuzzle(candidate) {
-  const { size, boxRows, boxColumns, clues, solution } = candidate;
-  if (size !== boxRows * boxColumns || clues.length !== size || solution.length !== size) return false;
+  const { size, boxRows, boxColumns, clues, solution, animalIds } = candidate;
+  if (size !== boxRows * boxColumns || clues.length !== size || solution.length !== size || animalIds.length !== size) return false;
   const expected = new Set(Array.from({ length: size }, (_, index) => index + 1));
   let emptyCount = 0;
   for (let row = 0; row < size; row += 1) {
@@ -176,10 +250,82 @@ function verifyPuzzle(candidate) {
   return emptyCount > 0;
 }
 
+function countSolutions(candidate, limit = 2, nodeLimit = 150000) {
+  const { size, boxRows, boxColumns, clues } = candidate;
+  const fullMask = (1 << size) - 1;
+  const rows = Array(size).fill(0);
+  const columns = Array(size).fill(0);
+  const regions = Array(size).fill(0);
+  const cells = clues.map(row => [...row]);
+  const regionIndex = (row, column) => Math.floor(row / boxRows) * (size / boxColumns) + Math.floor(column / boxColumns);
+  for (let row = 0; row < size; row += 1) {
+    for (let column = 0; column < size; column += 1) {
+      const value = cells[row][column];
+      if (!value) continue;
+      const bit = 1 << (value - 1);
+      const region = regionIndex(row, column);
+      if ((rows[row] & bit) || (columns[column] & bit) || (regions[region] & bit)) return { count: 0, complete: true };
+      rows[row] |= bit;
+      columns[column] |= bit;
+      regions[region] |= bit;
+    }
+  }
+
+  let count = 0;
+  let nodes = 0;
+  let exhausted = false;
+  function search() {
+    if (count >= limit) return;
+    nodes += 1;
+    if (nodes > nodeLimit) { exhausted = true; return; }
+    let bestRow = -1;
+    let bestColumn = -1;
+    let bestMask = 0;
+    let bestCount = size + 1;
+    for (let row = 0; row < size; row += 1) {
+      for (let column = 0; column < size; column += 1) {
+        if (cells[row][column]) continue;
+        const mask = fullMask & ~(rows[row] | columns[column] | regions[regionIndex(row, column)]);
+        let options = 0;
+        for (let bits = mask; bits; bits &= bits - 1) options += 1;
+        if (options === 0) return;
+        if (options < bestCount) {
+          bestCount = options;
+          bestMask = mask;
+          bestRow = row;
+          bestColumn = column;
+          if (options === 1) break;
+        }
+      }
+      if (bestCount === 1) break;
+    }
+    if (bestRow === -1) { count += 1; return; }
+    const region = regionIndex(bestRow, bestColumn);
+    for (let bits = bestMask; bits && count < limit && !exhausted; bits &= bits - 1) {
+      const bit = bits & -bits;
+      const value = 32 - Math.clz32(bit);
+      cells[bestRow][bestColumn] = value;
+      rows[bestRow] |= bit;
+      columns[bestColumn] |= bit;
+      regions[region] |= bit;
+      search();
+      cells[bestRow][bestColumn] = 0;
+      rows[bestRow] ^= bit;
+      columns[bestColumn] ^= bit;
+      regions[region] ^= bit;
+    }
+  }
+  search();
+  return { count, complete: !exhausted };
+}
+
 function generateCandidate(level, attempt) {
-  const stage = getStage(level);
-  const { size, boxRows, boxColumns } = stage;
+  const config = levelConfig(level);
+  const { size, boxRows, boxColumns, unlockedCount } = config;
   const random = seededRandom(Math.imul(level, 0x9E3779B1) + Math.imul(attempt + 1, 0x85EBCA6B));
+  const animalIds = level === 1 ? LEVEL_ONE.animalIds : shuffled(
+    ANIMALS.slice(0, unlockedCount).map(animal => animal.id), random,
+  ).slice(0, size);
   const rowOrder = permutedIndices(size / boxRows, boxRows, random);
   const columnOrder = permutedIndices(size / boxColumns, boxColumns, random);
   const symbols = shuffled(Array.from({ length: size }, (_, index) => index + 1), random);
@@ -187,36 +333,411 @@ function generateCandidate(level, attempt) {
     const base = (row * boxColumns + Math.floor(row / boxRows) + column) % size;
     return symbols[base];
   }));
-
-  const holeCount = Math.max(size, Math.ceil(size * size * 0.2));
-  const holes = shuffled(Array.from({ length: size * size }, (_, index) => index), random).slice(0, holeCount);
-  const holeSet = new Set(holes);
-  const clues = solution.map((row, rowIndex) => row.map((value, columnIndex) => (
-    holeSet.has(rowIndex * size + columnIndex) ? 0 : value
-  )));
-  return { size, boxRows, boxColumns, clues, solution };
+  const difficultyRatio = Math.min(0.65, 0.4 + (level - 1) * 0.004);
+  const holeTarget = Math.max(size, Math.round(size * size * difficultyRatio));
+  const removalOrder = shuffled(Array.from({ length: size * size }, (_, index) => index), random);
+  const clues = solution.map(row => [...row]);
+  let removed = 0;
+  for (const index of removalOrder) {
+    if (removed >= holeTarget) break;
+    const row = Math.floor(index / size);
+    const column = index % size;
+    const original = clues[row][column];
+    clues[row][column] = 0;
+    const test = countSolutions({ size, boxRows, boxColumns, clues, solution, animalIds }, 2);
+    if (test.complete && test.count === 1) removed += 1;
+    else clues[row][column] = original;
+  }
+  return { size, boxRows, boxColumns, animalIds, clues, solution };
 }
 
 function createPuzzle(level, avoidSignature = '') {
   if (level === 1) return {
-    size: LEVEL_ONE.size,
-    boxRows: LEVEL_ONE.boxRows,
-    boxColumns: LEVEL_ONE.boxColumns,
+    ...LEVEL_ONE,
+    animalIds: [...LEVEL_ONE.animalIds],
     clues: LEVEL_ONE.clues.map(row => [...row]),
     solution: LEVEL_ONE.solution.map(row => [...row]),
   };
-
-  /* Each candidate is built from a valid Sudoku pattern, then checked before display. */
   for (let attempt = 0; attempt < 256; attempt += 1) {
     const candidate = generateCandidate(level, attempt);
-    if (verifyPuzzle(candidate) && puzzleSignature(candidate) !== avoidSignature) return candidate;
+    const uniqueness = countSolutions(candidate, 2);
+    if (verifyPuzzle(candidate) && uniqueness.complete && uniqueness.count === 1 && puzzleSignature(candidate) !== avoidSignature) return candidate;
   }
-  throw new Error(`Could not generate a distinct verified puzzle for level ${level}.`);
+  throw new Error(`Could not generate a distinct unique puzzle for level ${level}.`);
 }
 
-function setStatus(message, tone = 'neutral') {
-  statusElement.textContent = message;
-  statusElement.dataset.tone = tone;
+function animalForValue(value) {
+  return ANIMALS.find(animal => animal.id === puzzle.animalIds[value - 1]);
+}
+
+function cellIsFilled(row, column) {
+  return grid[row][column] !== 0;
+}
+
+function blankCells(candidate = puzzle) {
+  const result = [];
+  for (let row = 0; row < candidate.size; row += 1) {
+    for (let column = 0; column < candidate.size; column += 1) {
+      if (candidate.clues[row][column] === 0) result.push({ row, column });
+    }
+  }
+  return result;
+}
+
+function makeChallenge(type, candidate, level) {
+  const random = seededRandom(Math.imul(level, 0x27D4EB2D) + type.length * 97);
+  const blanks = blankCells(candidate);
+  if (type === 'pawprint') return { type, pawCells: shuffled(blanks, random).slice(0, Math.min(3, blanks.length)) };
+  if (type === 'paw-trail') return { type, trailCells: shuffled(blanks, random).slice(0, Math.min(4, blanks.length)) };
+  if (type === 'mystery') {
+    const rows = Array.from({ length: candidate.size }, (_, row) => blanks.filter(cell => cell.row === row));
+    const selectedRow = rows.sort((a, b) => b.length - a.length).find(row => row.length >= 2) || blanks.slice(0, 2);
+    const revealCell = selectedRow[0];
+    const mysteryCell = selectedRow.find(cell => candidate.solution[cell.row][cell.column] !== candidate.solution[revealCell.row][revealCell.column]);
+    return {
+      type,
+      revealCell,
+      mysteryValue: candidate.solution[mysteryCell.row][mysteryCell.column],
+      mysteryRevealed: false,
+    };
+  }
+  return { type };
+}
+
+function getChallengeForLevel(level) {
+  if (progress.nextChallengeLevel !== level || !CHALLENGE_TYPES.includes(progress.nextChallengeType)) return null;
+  const data = makeChallenge(progress.nextChallengeType, puzzle, level);
+  const saved = progress.activePuzzleState;
+  if (saved?.level === level && saved.challengeType === data.type && saved.challengeState) {
+    data.mysteryRevealed = Boolean(saved.challengeState.mysteryRevealed);
+  }
+  return data;
+}
+
+function recentChallengeTypes() {
+  return progress.challengeHistory.slice(-3).map(entry => entry.type);
+}
+
+function chooseNextChallengeType() {
+  const recent = recentChallengeTypes();
+  let choices = CHALLENGE_TYPES.filter(type => !recent.includes(type));
+  if (!choices.length) choices = CHALLENGE_TYPES.filter(type => type !== recent[recent.length - 1]);
+  return choices[randomInteger(0, choices.length - 1)];
+}
+
+function scheduleChallenge(afterLevel) {
+  progress.nextChallengeLevel = afterLevel + randomInteger(3, 7);
+  progress.nextChallengeType = chooseNextChallengeType();
+}
+
+function ensureChallengeSchedule() {
+  if (!Number.isInteger(progress.nextChallengeLevel) || progress.nextChallengeLevel <= 0) {
+    scheduleChallenge(activeLevel);
+  } else if (progress.nextChallengeLevel < activeLevel) {
+    scheduleChallenge(activeLevel);
+  } else if (!CHALLENGE_TYPES.includes(progress.nextChallengeType)) {
+    progress.nextChallengeType = chooseNextChallengeType();
+  }
+}
+
+function challengeName(type) {
+  return ({
+    pawprint: 'Pawprint Challenge',
+    mystery: 'Mystery Animal',
+    'perfect-paw': 'Perfect Paw',
+    'paw-trail': 'Paw Trail',
+  })[type] || 'Special Challenge';
+}
+
+function challengeText() {
+  if (!challenge) return '';
+  if (challenge.type === 'pawprint') {
+    const done = challenge.pawCells.filter(cell => grid[cell.row][cell.column] === puzzle.solution[cell.row][cell.column]).length;
+    return `Complete the marked pawprints. ${done} / ${challenge.pawCells.length}`;
+  }
+  if (challenge.type === 'mystery') return challenge.mysteryRevealed
+    ? `Mystery solved: ${animalForValue(challenge.mysteryValue).name} revealed!`
+    : 'Solve the marked square to reveal one hidden animal.';
+  if (challenge.type === 'perfect-paw') return lives === 3 ? 'Finish without losing a life for a bonus badge.' : 'Keep going; the Perfect Paw bonus is missed this time.';
+  const done = challengeState?.trailIndex || 0;
+  return `Complete the numbered paw trail in order. ${done} / ${challenge.trailCells.length}`;
+}
+
+function renderChallenge() {
+  challengePanel.hidden = !challenge;
+  if (!challenge) return;
+  challengeTitle.textContent = challengeName(challenge.type);
+  challengeDescription.textContent = challengeText();
+  challengeIcon.textContent = challenge.type === 'mystery' && !challenge.mysteryRevealed ? '❔' : '🐾';
+  challengeProgress.textContent = challenge.type === 'perfect-paw' ? `${lives} ♥` : '';
+}
+
+function isMysteryHidden(value) {
+  return challenge?.type === 'mystery' && !challenge.mysteryRevealed && value === challenge.mysteryValue;
+}
+
+function cellChallengeMarker(row, column) {
+  if (challenge?.type === 'pawprint' && challenge.pawCells.some(cell => cell.row === row && cell.column === column)) {
+    return { className: 'paw-marker', text: '🐾', label: 'Pawprint target' };
+  }
+  if (challenge?.type === 'paw-trail') {
+    const index = challenge.trailCells.findIndex(cell => cell.row === row && cell.column === column);
+    if (index >= 0) return { className: 'trail-marker', text: String(index + 1), label: `Paw trail step ${index + 1}` };
+  }
+  if (challenge?.type === 'mystery' && row === challenge.revealCell.row && column === challenge.revealCell.column && !challenge.mysteryRevealed) {
+    return { className: 'mystery-marker', text: '✦', label: 'Solve this square to reveal the mystery animal' };
+  }
+  return null;
+}
+
+function renderBoard() {
+  boardElement.replaceChildren();
+  boardElement.dataset.size = String(puzzle.size);
+  boardElement.style.setProperty('--board-size', puzzle.size);
+  boardElement.style.gridTemplateColumns = `repeat(${puzzle.size}, minmax(0, 1fr))`;
+  boardElement.style.gridTemplateRows = `repeat(${puzzle.size}, minmax(0, 1fr))`;
+  boardElement.setAttribute('aria-label', `${puzzle.size} by ${puzzle.size} animal Sudoku board`);
+  for (let row = 0; row < puzzle.size; row += 1) {
+    for (let column = 0; column < puzzle.size; column += 1) {
+      const value = grid[row][column];
+      const fixed = puzzle.clues[row][column] !== 0;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'cell';
+      button.classList.toggle('fixed', fixed);
+      button.classList.toggle('selected', selectedCell?.row === row && selectedCell?.column === column);
+      button.classList.toggle('region-right', column < puzzle.size - 1 && (column + 1) % puzzle.boxColumns === 0);
+      button.classList.toggle('region-bottom', row < puzzle.size - 1 && (row + 1) % puzzle.boxRows === 0);
+      button.classList.toggle('related', Boolean(selectedCell && !fixed && (
+        selectedCell.row === row || selectedCell.column === column ||
+        (Math.floor(selectedCell.row / puzzle.boxRows) === Math.floor(row / puzzle.boxRows) &&
+         Math.floor(selectedCell.column / puzzle.boxColumns) === Math.floor(column / puzzle.boxColumns))
+      )));
+      button.dataset.row = row;
+      button.dataset.column = column;
+      const marker = cellChallengeMarker(row, column);
+      if (marker) button.classList.add(marker.className);
+      button.setAttribute('role', 'gridcell');
+      button.setAttribute('aria-label', `Row ${row + 1}, column ${column + 1}: ${value ? (isMysteryHidden(value) ? 'mystery animal' : animalForValue(value).name) : 'empty'}${fixed ? ', fixed clue' : ''}${marker ? `, ${marker.label}` : ''}`);
+      if (fixed) button.setAttribute('aria-disabled', 'true');
+
+      const content = document.createElement('span');
+      if (value) {
+        content.className = 'animal-emoji';
+        content.setAttribute('aria-hidden', 'true');
+        content.textContent = isMysteryHidden(value) ? '◉' : animalForValue(value).emoji;
+      } else {
+        content.className = 'cell-number';
+        content.setAttribute('aria-hidden', 'true');
+        content.textContent = `${row + 1}.${column + 1}`;
+      }
+      button.append(content);
+      if (marker) {
+        const markerElement = document.createElement('span');
+        markerElement.className = `cell-marker ${marker.className}`;
+        markerElement.textContent = marker.text;
+        markerElement.setAttribute('aria-hidden', 'true');
+        button.append(markerElement);
+      }
+      button.addEventListener('click', () => selectCell(row, column));
+      boardElement.append(button);
+    }
+  }
+  renderLives();
+  renderChallenge();
+}
+
+function renderAnimalButtons() {
+  buttonsElement.replaceChildren();
+  animalPickerLegend.textContent = challenge?.type === 'mystery' && !challenge.mysteryRevealed
+    ? 'Choose an animal (one is a mystery)' : 'Choose an animal';
+  puzzle.animalIds.forEach((animalId, index) => {
+    const animal = ANIMALS.find(item => item.id === animalId);
+    const hidden = isMysteryHidden(index + 1);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'animal-button';
+    button.setAttribute('aria-label', hidden ? 'Place the mystery animal' : `Place ${animal.name}`);
+    button.setAttribute('aria-pressed', 'false');
+    const emoji = document.createElement('span');
+    emoji.className = 'animal-emoji';
+    emoji.setAttribute('aria-hidden', 'true');
+    emoji.textContent = hidden ? '◉' : animal.emoji;
+    const name = document.createElement('span');
+    name.className = 'animal-name';
+    name.textContent = hidden ? 'Mystery' : animal.name;
+    button.append(emoji, name);
+    button.addEventListener('click', () => placeAnimal(index + 1));
+    buttonsElement.append(button);
+  });
+}
+
+function renderProgress() {
+  normalizeDailyStreak();
+  const levelWithinSet = ((activeLevel - 1) % 10) + 1;
+  levelIndicator.textContent = `LEVEL ${activeLevel}`;
+  progressText.textContent = `${levelWithinSet} / 10 in this animal set`;
+  progressTrack.setAttribute('aria-valuenow', String(levelWithinSet));
+  progressFill.style.width = `${levelWithinSet * 10}%`;
+  streakPill.innerHTML = `🐾 <span>${progress.currentStreak} day${progress.currentStreak === 1 ? '' : 's'} · best ${progress.longestStreak}</span>`;
+  collectionCount.textContent = `${progress.unlockedAnimals.length} / 10 animals`;
+  streakStats.textContent = `${progress.currentStreak} current · ${progress.longestStreak} longest · ${progress.totalDaysPlayed} total days played`;
+  saveModeNote.textContent = storage.mode === 'crazygames' ? 'Progress saved with CrazyGames Data.'
+    : storage.mode === 'local' ? 'Progress saved in this browser.' : storage.warning || 'Progress lasts for this session only.';
+  renderCollection();
+}
+
+function renderCollection() {
+  animalCollection.replaceChildren();
+  ANIMALS.forEach(animal => {
+    const unlocked = progress.unlockedAnimals.includes(animal.id);
+    const chip = document.createElement('span');
+    chip.className = `collection-animal${unlocked ? '' : ' locked'}`;
+    chip.textContent = `${unlocked ? animal.emoji : '🔒'} ${animal.name}`;
+    chip.setAttribute('aria-label', unlocked ? `Unlocked: ${animal.name}` : `Locked: ${animal.name}`);
+    animalCollection.append(chip);
+  });
+  badgeCollection.replaceChildren();
+  const badgeDefinitions = [
+    ...STREAK_REWARDS.map(item => ({ ...item, description: `${item.days} day streak` })),
+    ...Object.values(CHALLENGE_REWARDS).map(item => ({ ...item, description: 'Challenge reward' })),
+  ];
+  badgeDefinitions.forEach(badge => {
+    const unlocked = progress.unlockedBadges.includes(badge.id);
+    const chip = document.createElement('span');
+    chip.className = `collection-badge${unlocked ? ' earned' : ' locked'}`;
+    chip.textContent = `${unlocked ? badge.emoji : '◇'} ${unlocked ? badge.title : badge.description}`;
+    badgeCollection.append(chip);
+  });
+}
+
+function renderLives(lostLife = false) {
+  livesDisplay.replaceChildren();
+  for (let index = 0; index < 3; index += 1) {
+    const heart = document.createElement('span');
+    heart.className = `life-heart${index >= lives ? ' lost' : ''}${lostLife && index === lives ? ' life-lost' : ''}`;
+    heart.textContent = '♥';
+    heart.setAttribute('aria-hidden', 'true');
+    livesDisplay.append(heart);
+  }
+  livesDisplay.setAttribute('aria-label', `${lives} of 3 lives remaining`);
+  livesDisplay.dataset.lives = String(lives);
+}
+
+function updateChallengeProgress() {
+  renderChallenge();
+}
+
+function setPuzzleState() {
+  progress.activePuzzleState = {
+    level: activeLevel,
+    puzzleSignature: puzzleSignature(puzzle),
+    grid: grid.map(row => [...row]),
+    lives,
+    hintsLeft,
+    challengeType: challenge?.type || null,
+    challengeState: challengeState ? { ...challengeState } : null,
+    mysteryRevealed: Boolean(challenge?.mysteryRevealed),
+    gameOver,
+    penalizedActions: [...penalizedActions],
+    selectedCell: selectedCell ? { ...selectedCell } : null,
+  };
+  saveProgress();
+}
+
+function restorePuzzleState(saved) {
+  if (!saved || saved.level !== activeLevel || saved.puzzleSignature !== puzzleSignature(puzzle) ||
+      !Array.isArray(saved.grid) || saved.grid.length !== puzzle.size ||
+      saved.grid.some(row => !Array.isArray(row) || row.length !== puzzle.size || row.some(value => !Number.isInteger(value) || value < 0 || value > puzzle.size))) {
+    return false;
+  }
+  grid = saved.grid.map(row => [...row]);
+  lives = Number.isInteger(saved.lives) ? Math.max(0, Math.min(3, saved.lives)) : 3;
+  hintsLeft = Number.isInteger(saved.hintsLeft) ? Math.max(0, Math.min(HINT_LIMIT, saved.hintsLeft)) : HINT_LIMIT;
+  gameOver = Boolean(saved.gameOver) || lives === 0;
+  const savedPenalties = Array.isArray(saved.penalizedActions) ? saved.penalizedActions :
+    (typeof saved.lastPenaltyKey === 'string' && saved.lastPenaltyKey ? [saved.lastPenaltyKey] : []);
+  penalizedActions = new Set(savedPenalties.filter(key => typeof key === 'string'));
+  selectedCell = saved.selectedCell && Number.isInteger(saved.selectedCell.row) && Number.isInteger(saved.selectedCell.column) &&
+    saved.selectedCell.row >= 0 && saved.selectedCell.row < puzzle.size && saved.selectedCell.column >= 0 && saved.selectedCell.column < puzzle.size &&
+    puzzle.clues[saved.selectedCell.row][saved.selectedCell.column] === 0
+    ? { ...saved.selectedCell } : null;
+  if (challenge) {
+    if (saved.challengeType === challenge.type && saved.challengeState) challengeState = { ...saved.challengeState };
+    if (challenge.type === 'mystery') challenge.mysteryRevealed = Boolean(saved.mysteryRevealed);
+  }
+  return true;
+}
+
+function markPlayedToday(date = new Date()) {
+  const key = localDateKey(date);
+  if (!progress.playedDateKeys.includes(key)) {
+    progress.playedDateKeys.push(key);
+    progress.totalDaysPlayed += 1;
+  }
+}
+
+function localDateKey(date = new Date()) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function daysBetween(earlierKey, laterKey) {
+  if (typeof earlierKey !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(earlierKey) || !/^\d{4}-\d{2}-\d{2}$/.test(laterKey)) return null;
+  const toUtcDay = key => {
+    const [year, month, day] = key.split('-').map(Number);
+    return Math.floor(Date.UTC(year, month - 1, day) / 86400000);
+  };
+  return toUtcDay(laterKey) - toUtcDay(earlierKey);
+}
+
+function normalizeDailyStreak() {
+  const gap = daysBetween(progress.lastNormalPuzzleCompletionDate, localDateKey());
+  if (gap !== null && gap > 1 && progress.currentStreak !== 0) {
+    progress.currentStreak = 0;
+    saveProgress();
+  }
+}
+
+function checkDailyStreakAtVisibility() {
+  normalizeDailyStreak();
+  renderProgress();
+}
+
+function scheduleNextLocalMidnightCheck() {
+  const now = new Date();
+  const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1);
+  setTimeout(() => {
+    checkDailyStreakAtVisibility();
+    scheduleNextLocalMidnightCheck();
+  }, Math.max(1000, nextMidnight.getTime() - now.getTime()));
+}
+
+function addBadge(id) {
+  if (progress.unlockedBadges.includes(id)) return false;
+  progress.unlockedBadges.push(id);
+  return true;
+}
+
+function updateNormalStreak(date = new Date()) {
+  const today = localDateKey(date);
+  const previous = progress.lastNormalPuzzleCompletionDate;
+  const delta = previous ? daysBetween(previous, today) : null;
+  let changed = false;
+  if (!previous) {
+    progress.currentStreak = 1;
+    progress.lastNormalPuzzleCompletionDate = today;
+  } else if (delta === 1) {
+    progress.currentStreak += 1;
+    progress.lastNormalPuzzleCompletionDate = today;
+  } else if (delta !== null && delta > 1) {
+    progress.currentStreak = 1;
+    progress.lastNormalPuzzleCompletionDate = today;
+  }
+  progress.longestStreak = Math.max(progress.longestStreak, progress.currentStreak);
+  for (const reward of STREAK_REWARDS) {
+    if (progress.longestStreak >= reward.days && addBadge(reward.id)) changed = true;
+  }
+  return { changed, delta };
 }
 
 function hasConflict(row, column, animal) {
@@ -244,196 +765,208 @@ function isCompleteAndValid() {
   return true;
 }
 
-function renderProgress() {
-  const levelWithinSet = ((activeLevel - 1) % 10) + 1;
-  levelIndicator.textContent = `LEVEL ${activeLevel}`;
-  progressText.textContent = `${levelWithinSet} / 10 in this board set`;
-  progressTrack.setAttribute('aria-valuenow', String(levelWithinSet));
-  progressFill.style.width = `${levelWithinSet * 10}%`;
-}
-
-function renderBoard() {
-  boardElement.replaceChildren();
-  boardElement.dataset.size = String(puzzle.size);
-  boardElement.style.setProperty('--board-size', puzzle.size);
-  boardElement.style.gridTemplateColumns = `repeat(${puzzle.size}, minmax(0, 1fr))`;
-  boardElement.style.gridTemplateRows = `repeat(${puzzle.size}, minmax(0, 1fr))`;
-  boardElement.setAttribute('aria-label', `${puzzle.size} by ${puzzle.size} animal Sudoku board`);
-
-  for (let row = 0; row < puzzle.size; row += 1) {
-    for (let column = 0; column < puzzle.size; column += 1) {
-      const value = grid[row][column];
-      const fixed = puzzle.clues[row][column] !== 0;
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'cell';
-      button.classList.toggle('fixed', fixed);
-      button.classList.toggle('selected', selectedCell?.row === row && selectedCell?.column === column);
-      button.classList.toggle('region-right', column < puzzle.size - 1 && (column + 1) % puzzle.boxColumns === 0);
-      button.classList.toggle('region-bottom', row < puzzle.size - 1 && (row + 1) % puzzle.boxRows === 0);
-      button.classList.toggle('related', Boolean(selectedCell && !fixed && (
-        selectedCell.row === row || selectedCell.column === column ||
-        (Math.floor(selectedCell.row / puzzle.boxRows) === Math.floor(row / puzzle.boxRows) &&
-         Math.floor(selectedCell.column / puzzle.boxColumns) === Math.floor(column / puzzle.boxColumns))
-      )));
-      button.dataset.row = row;
-      button.dataset.column = column;
-      button.setAttribute('role', 'gridcell');
-      button.setAttribute('aria-label', `Row ${row + 1}, column ${column + 1}: ${value ? animalsForLevel(activeLevel)[value - 1].name : 'empty'}${fixed ? ', fixed clue' : ''}`);
-      if (fixed) button.setAttribute('aria-disabled', 'true');
-
-      const content = document.createElement('span');
-      if (value) {
-        content.className = 'animal-emoji';
-        content.setAttribute('aria-hidden', 'true');
-        content.textContent = animalsForLevel(activeLevel)[value - 1].emoji;
-      } else {
-        content.className = 'cell-number';
-        content.setAttribute('aria-hidden', 'true');
-        content.textContent = `${row + 1}.${column + 1}`;
-      }
-      button.append(content);
-      button.addEventListener('click', () => selectCell(row, column));
-      boardElement.append(button);
-    }
+function loseLife(message, actionKey) {
+  if (penalizedActions.has(actionKey)) {
+    setStatus(`${message} That same try has already cost a life. Choose a different animal or square.`, 'error');
+    return false;
   }
+  penalizedActions.add(actionKey);
+  lives = Math.max(0, lives - 1);
+  renderLives(true);
+  if (challenge?.type === 'perfect-paw') renderChallenge();
+  setStatus(`${message} ${lives} ${lives === 1 ? 'life' : 'lives'} left.`, 'error');
+  markPlayedToday();
+  setPuzzleState();
+  if (lives === 0) showGameOver();
+  return true;
 }
 
-function renderAnimalButtons() {
-  buttonsElement.replaceChildren();
-  animalsForLevel(activeLevel).forEach((animal, index) => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'animal-button';
-    button.setAttribute('aria-label', `Place ${animal.name}`);
-    button.setAttribute('aria-pressed', 'false');
-    const emoji = document.createElement('span');
-    emoji.className = 'animal-emoji';
-    emoji.setAttribute('aria-hidden', 'true');
-    emoji.textContent = animal.emoji;
-    const name = document.createElement('span');
-    name.className = 'animal-name';
-    name.textContent = animal.name;
-    button.append(emoji, name);
-    button.addEventListener('click', () => placeAnimal(index + 1));
-    buttonsElement.append(button);
-  });
-}
-
-function selectCell(row, column) {
-  if (puzzle.clues[row][column] !== 0 || gameWon) return;
-  selectedCell = { row, column };
-  renderBoard();
-  const value = grid[row][column];
-  setStatus(value
-    ? `${animalsForLevel(activeLevel)[value - 1].name} is here. Choose another animal to change it.`
-    : `Row ${row + 1}, column ${column + 1} is ready for an animal.`);
-}
-
-function finishLevel() {
-  if (gameWon) return;
-  gameWon = true;
-  selectedCell = null;
-  renderBoard();
-
-  const completedLevel = activeLevel;
-  const nextLevel = completedLevel + 1;
-  const currentAnimalCount = getStage(completedLevel).animalCount;
-  const nextAnimals = animalsForLevel(nextLevel).slice(currentAnimalCount);
-  progress.completedLevels = [...new Set([...progress.completedLevels, completedLevel])].sort((a, b) => a - b);
-  progress.highestUnlockedLevel = Math.max(progress.highestUnlockedLevel, nextLevel);
-  progress.currentLevel = nextLevel;
-  progress.lastPuzzleSignature = puzzleSignature(puzzle);
-  saveProgress();
-
-  completionElement.hidden = false;
-  completionMessageElement.textContent = nextAnimals.length
-    ? `Level ${nextLevel} is ready. ${nextAnimals.map(animal => animal.name).join(' and ')} ${nextAnimals.length === 1 ? 'joins' : 'join'} your animal family!`
-    : `Every animal found its place. Level ${nextLevel} is ready!`;
-  nextLevelButton.textContent = `Next level ${nextLevel} →`;
-  setStatus('Puzzle complete. Lovely work!', 'success');
+function showGameOver() {
+  gameOver = true;
+  gameOverPanel.hidden = false;
+  gameOverMessage.textContent = `Level ${activeLevel} is still here when you are ready. Your collection and progress are safe.`;
   hintButton.disabled = true;
+  restartButton.disabled = true;
   buttonsElement.querySelectorAll('button').forEach(button => { button.disabled = true; });
-  nextLevelTimer = setTimeout(() => startNextLevel(nextAnimals), 3500);
+  setPuzzleState();
 }
 
-function placeAnimal(animal) {
-  if (gameWon) return;
+function cellKey(cell) {
+  return `${cell.row},${cell.column}`;
+}
+
+function nextTrailCell() {
+  if (challenge?.type !== 'paw-trail') return null;
+  return challenge.trailCells[challengeState.trailIndex] || null;
+}
+
+function placeAnimal(animalValue) {
+  if (gameWon || gameOver) return;
   if (!selectedCell) {
-    setStatus('Pick an empty square first.', 'error');
+    setStatus('Pick an empty square first.');
     return;
   }
   const { row, column } = selectedCell;
-  if (hasConflict(row, column, animal)) {
-    renderBoard();
-    boardElement.querySelector(`[data-row="${row}"][data-column="${column}"]`)?.classList.add('invalid');
-    setStatus(`${animalsForLevel(activeLevel)[animal - 1].name} is already in that row, column, or region.`, 'error');
+  if (puzzle.clues[row][column] !== 0) return;
+  const candidateKey = `${row},${column}:${animalValue}`;
+  if (hasConflict(row, column, animalValue)) {
+    flashInvalid(row, column);
+    loseLife(`${animalForValue(animalValue).name} is already in that row, column, or region.`, candidateKey);
     return;
   }
-  grid[row][column] = animal;
+  if (puzzle.solution[row][column] !== animalValue) {
+    flashInvalid(row, column);
+    loseLife('That animal does not belong in this square.', candidateKey);
+    return;
+  }
+  if (challenge?.type === 'paw-trail') {
+    const next = nextTrailCell();
+    const clickedIsTrail = challenge.trailCells.some(cell => cellKey(cell) === cellKey(selectedCell));
+    if (clickedIsTrail && (!next || cellKey(next) !== cellKey(selectedCell))) {
+      flashInvalid(row, column);
+      loseLife('Follow the paw trail numbers in order.', `${candidateKey}:trail-order`);
+      return;
+    }
+  }
+
+  grid[row][column] = animalValue;
+  markPlayedToday();
+  if (challenge?.type === 'paw-trail' && nextTrailCell() && cellKey(nextTrailCell()) === cellKey(selectedCell)) {
+    challengeState.trailIndex += 1;
+  }
+  if (challenge?.type === 'mystery' && row === challenge.revealCell.row && column === challenge.revealCell.column) {
+    challenge.mysteryRevealed = true;
+    challengeState.mysteryRevealed = true;
+  }
+  selectedCell = null;
+  renderAnimalButtons();
   renderBoard();
+  setPuzzleState();
   if (isCompleteAndValid()) finishLevel();
-  else setStatus(`${animalsForLevel(activeLevel)[animal - 1].name} placed. Keep going!`);
+  else setStatus(`${animalForValue(animalValue).name} placed. Keep going!`);
+}
+
+function flashInvalid(row, column) {
+  renderBoard();
+  boardElement.querySelector(`[data-row="${row}"][data-column="${column}"]`)?.classList.add('invalid');
+}
+
+function selectCell(row, column) {
+  if (gameWon || gameOver || puzzle.clues[row][column] !== 0) return;
+  selectedCell = { row, column };
+  markPlayedToday();
+  renderBoard();
+  setStatus(`Row ${row + 1}, column ${column + 1} selected. Choose an animal.`);
+  setPuzzleState();
+}
+
+function hintTarget() {
+  if (challenge?.type === 'paw-trail') {
+    const trailCell = nextTrailCell();
+    if (trailCell && !cellIsFilled(trailCell.row, trailCell.column)) return trailCell;
+  }
+  if (selectedCell && puzzle.clues[selectedCell.row][selectedCell.column] === 0 &&
+      grid[selectedCell.row][selectedCell.column] !== puzzle.solution[selectedCell.row][selectedCell.column]) return selectedCell;
+  for (let row = 0; row < puzzle.size; row += 1) {
+    for (let column = 0; column < puzzle.size; column += 1) {
+      if (puzzle.clues[row][column] === 0 && grid[row][column] !== puzzle.solution[row][column]) return { row, column };
+    }
+  }
+  return null;
 }
 
 function useHint() {
-  if (gameWon || hintsLeft <= 0) return;
-  let target = null;
-  if (selectedCell && grid[selectedCell.row][selectedCell.column] !== puzzle.solution[selectedCell.row][selectedCell.column]) {
-    target = selectedCell;
-  }
-  if (!target) {
-    for (let row = 0; row < puzzle.size && !target; row += 1) {
-      for (let column = 0; column < puzzle.size; column += 1) {
-        if (puzzle.clues[row][column] === 0 && grid[row][column] !== puzzle.solution[row][column]) {
-          target = { row, column };
-          break;
-        }
-      }
-    }
-  }
+  if (gameWon || gameOver || hintsLeft <= 0) return;
+  const target = hintTarget();
   if (!target) return;
+  if (challenge?.type === 'paw-trail' && nextTrailCell() && cellKey(nextTrailCell()) === cellKey(target)) challengeState.trailIndex += 1;
   grid[target.row][target.column] = puzzle.solution[target.row][target.column];
+  if (challenge?.type === 'mystery' && target.row === challenge.revealCell.row && target.column === challenge.revealCell.column) {
+    challenge.mysteryRevealed = true;
+    challengeState.mysteryRevealed = true;
+  }
   selectedCell = null;
   hintsLeft -= 1;
   hintsLeftElement.textContent = `${hintsLeft} left`;
   hintButton.disabled = hintsLeft === 0;
+  markPlayedToday();
+  renderAnimalButtons();
   renderBoard();
   boardElement.querySelector(`[data-row="${target.row}"][data-column="${target.column}"]`)?.classList.add('hint-reveal');
-  const animal = animalsForLevel(activeLevel)[grid[target.row][target.column] - 1].name;
-  setStatus(`Hint: ${animal} belongs in row ${target.row + 1}, column ${target.column + 1}.`, 'success');
+  setStatus(`Hint: ${animalForValue(grid[target.row][target.column]).name} belongs in row ${target.row + 1}, column ${target.column + 1}.`, 'success');
+  setPuzzleState();
   if (isCompleteAndValid()) finishLevel();
 }
 
-function startLevel(level, newlyUnlocked = []) {
-  if (nextLevelTimer !== null) clearTimeout(nextLevelTimer);
-  nextLevelTimer = null;
-  activeLevel = level;
-  const avoidSignature = level > 1 ? progress.lastPuzzleSignature : '';
-  puzzle = createPuzzle(level, avoidSignature);
-  if (!verifyPuzzle(puzzle)) throw new Error(`Puzzle data failed verification at level ${level}.`);
-  grid = puzzle.clues.map(row => [...row]);
-  selectedCell = null;
-  hintsLeft = HINT_LIMIT;
-  gameWon = false;
-  completionElement.hidden = true;
-  hintButton.disabled = false;
-  hintsLeftElement.textContent = `${hintsLeft} left`;
-  progress.currentLevel = level;
-  progress.highestUnlockedLevel = Math.max(progress.highestUnlockedLevel, level);
-  saveProgress();
-  renderProgress();
-  renderAnimalButtons();
-  renderBoard();
+function addChallengeReward(type) {
+  const reward = CHALLENGE_REWARDS[type];
+  if (!reward) return null;
+  return addBadge(reward.id) ? reward : null;
+}
 
-  if (newlyUnlocked.length) {
-    unlockNotice.textContent = `${newlyUnlocked.map(animal => animal.emoji).join(' ')} New friends: ${newlyUnlocked.map(animal => animal.name).join(' and ')}!`;
-    unlockNotice.hidden = false;
+function finishLevel() {
+  if (gameWon || gameOver) return;
+  gameWon = true;
+  selectedCell = null;
+  renderBoard();
+  const completedLevel = activeLevel;
+  const nextLevel = completedLevel + 1;
+  const priorUnlockedCount = levelConfig(completedLevel).unlockedCount;
+  const newlyUnlocked = unlockedAnimalsForLevel(nextLevel).slice(priorUnlockedCount);
+  let streakResult = null;
+  let challengeResult = '';
+  let newBadges = [];
+
+  if (!challenge) {
+    markPlayedToday();
+    const before = new Set(progress.unlockedBadges);
+    streakResult = updateNormalStreak();
+    newBadges = progress.unlockedBadges.filter(id => !before.has(id));
   } else {
-    unlockNotice.textContent = '';
-    unlockNotice.hidden = true;
+    progress.completedChallengeLevels = [...new Set([...progress.completedChallengeLevels, completedLevel])].sort((a, b) => a - b);
+    progress.challengeHistory.push({ level: completedLevel, type: challenge.type });
+    if (challenge.type === 'perfect-paw') {
+      if (lives === 3) {
+        const reward = addChallengeReward(challenge.type);
+        if (reward) newBadges.push(reward.id);
+        challengeResult = 'Perfect Paw earned: no lives lost!';
+      } else {
+        challengeResult = 'Puzzle complete; the Perfect Paw bonus was missed.';
+      }
+    } else {
+      const reward = addChallengeReward(challenge.type);
+      if (reward) newBadges.push(reward.id);
+      challengeResult = `${challengeName(challenge.type)} complete!`;
+    }
+    scheduleChallenge(completedLevel);
   }
-  setStatus(`Pick an empty square, then choose an animal. ${puzzle.size}×${puzzle.size} board.`);
+
+  progress.completedLevels = [...new Set([...progress.completedLevels, completedLevel])].sort((a, b) => a - b);
+  progress.highestLevelReached = Math.max(progress.highestLevelReached, nextLevel);
+  progress.currentLevel = nextLevel;
+  progress.lastPuzzleSignature = puzzleSignature(puzzle);
+  progress.activePuzzleState = null;
+  saveProgress();
+
+  const streakMessage = challenge ? 'Special challenges do not count toward the daily streak.'
+    : `Daily Paw Streak: ${progress.currentStreak} day${progress.currentStreak === 1 ? '' : 's'}.`;
+  const rewardMessage = newBadges.length ? ` New badge: ${badgeTitle(newBadges[0])}.` : '';
+  const unlockMessage = newlyUnlocked.length
+    ? ` New animal unlocked: ${newlyUnlocked.map(animal => `${animal.emoji} ${animal.name}`).join(' and ')}.` : '';
+  completionMessageElement.textContent = `${challengeResult ? `${challengeResult} ` : ''}${lives} ${lives === 1 ? 'life' : 'lives'} remaining. ${streakMessage}${unlockMessage}${rewardMessage}`;
+  nextLevelButton.textContent = `Next level ${nextLevel} →`;
+  completionElement.hidden = false;
+  gameOverPanel.hidden = true;
+  hintButton.disabled = true;
+  restartButton.disabled = true;
+  buttonsElement.querySelectorAll('button').forEach(button => { button.disabled = true; });
+  renderProgress();
+  setStatus('Puzzle complete. Lovely work!', 'success');
+  nextLevelTimer = setTimeout(() => startNextLevel(newlyUnlocked), 3500);
+}
+
+function badgeTitle(id) {
+  return [...STREAK_REWARDS, ...Object.values(CHALLENGE_REWARDS)].find(reward => reward.id === id)?.title || id;
 }
 
 function startNextLevel(newlyUnlocked = []) {
@@ -442,26 +975,100 @@ function startNextLevel(newlyUnlocked = []) {
   startLevel(activeLevel + 1, newlyUnlocked);
 }
 
+function startLevel(level, newlyUnlocked = []) {
+  if (nextLevelTimer !== null) clearTimeout(nextLevelTimer);
+  nextLevelTimer = null;
+  activeLevel = level;
+  ensureChallengeSchedule();
+  puzzle = createPuzzle(level, level > 1 ? progress.lastPuzzleSignature : '');
+  const uniqueness = countSolutions(puzzle, 2);
+  if (!verifyPuzzle(puzzle) || !uniqueness.complete || uniqueness.count !== 1) throw new Error(`Puzzle verification failed at level ${level}.`);
+  challenge = getChallengeForLevel(level);
+  challengeState = challenge ? {
+    trailIndex: 0,
+    mysteryRevealed: Boolean(challenge.mysteryRevealed),
+  } : null;
+  grid = puzzle.clues.map(row => [...row]);
+  lives = 3;
+  hintsLeft = HINT_LIMIT;
+  gameWon = false;
+  gameOver = false;
+  penalizedActions = new Set();
+  const restored = restorePuzzleState(progress.activePuzzleState);
+  if (!restored) progress.activePuzzleState = null;
+  completionElement.hidden = true;
+  gameOverPanel.hidden = !gameOver;
+  hintButton.disabled = gameOver;
+  restartButton.disabled = gameOver;
+  hintsLeftElement.textContent = `${hintsLeft} left`;
+  progress.currentLevel = level;
+  progress.highestLevelReached = Math.max(progress.highestLevelReached, level);
+  progress.unlockedAnimals = unlockedAnimalsForLevel(progress.highestLevelReached).map(animal => animal.id);
+  saveProgress();
+  renderProgress();
+  renderAnimalButtons();
+  renderBoard();
+  if (gameOver) showGameOver();
+  unlockNotice.textContent = newlyUnlocked.length
+    ? `✨ New friends: ${newlyUnlocked.map(animal => animal.emoji).join(' ')} ${newlyUnlocked.map(animal => animal.name).join(' and ')}!`
+    : '';
+  unlockNotice.hidden = newlyUnlocked.length === 0;
+  animalPickerLegend.textContent = `Animals in this puzzle · ${puzzle.animalIds.length} of ${progress.unlockedAnimals.length} unlocked`;
+  if (storage.warning) setStatus(storage.warning, 'error');
+  else setStatus(challenge ? `${challengeName(challenge.type)} · ${puzzle.size}×${puzzle.size} board.` : `Pick an empty square. ${puzzle.size}×${puzzle.size} board.`);
+  setPuzzleState();
+}
+
 function restartLevel() {
   if (nextLevelTimer !== null) clearTimeout(nextLevelTimer);
   nextLevelTimer = null;
   progress.currentLevel = activeLevel;
-  saveProgress();
+  progress.activePuzzleState = null;
   grid = puzzle.clues.map(row => [...row]);
-  selectedCell = null;
+  lives = 3;
   hintsLeft = HINT_LIMIT;
   gameWon = false;
-  hintsLeftElement.textContent = `${hintsLeft} left`;
-  hintButton.disabled = false;
+  gameOver = false;
+  penalizedActions = new Set();
+  if (challenge) challengeState = { trailIndex: 0, mysteryRevealed: false };
+  if (challenge?.type === 'mystery') challenge.mysteryRevealed = false;
   completionElement.hidden = true;
+  gameOverPanel.hidden = true;
+  hintButton.disabled = false;
+  restartButton.disabled = false;
+  hintsLeftElement.textContent = `${hintsLeft} left`;
+  renderAnimalButtons();
   renderBoard();
-  setStatus(`Level ${activeLevel} restarted. Pick an empty square.`);
+  setStatus(`Level ${activeLevel} restarted. Three lives restored.`);
+  markPlayedToday();
+  setPuzzleState();
+}
+
+function retryLevel() {
+  restartLevel();
+}
+
+function initializeChallengeSchedule() {
+  ensureChallengeSchedule();
 }
 
 hintButton.addEventListener('click', useHint);
 restartButton.addEventListener('click', restartLevel);
+retryButton.addEventListener('click', retryLevel);
 nextLevelButton.addEventListener('click', () => {
-  const previousCount = getStage(activeLevel).animalCount;
-  startNextLevel(animalsForLevel(activeLevel + 1).slice(previousCount));
+  const nextLevel = activeLevel + 1;
+  const newCount = levelConfig(nextLevel).unlockedCount - levelConfig(activeLevel).unlockedCount;
+  const newlyUnlocked = newCount > 0 ? ANIMALS.slice(levelConfig(activeLevel).unlockedCount, levelConfig(nextLevel).unlockedCount) : [];
+  startNextLevel(newlyUnlocked);
 });
-startLevel(activeLevel);
+document.addEventListener?.('visibilitychange', () => {
+  if (document.visibilityState !== 'hidden') checkDailyStreakAtVisibility();
+});
+window.bhowdokuReady = (async () => {
+  await storage.init();
+  progress = readProgress();
+  activeLevel = progress.currentLevel;
+  initializeChallengeSchedule();
+  startLevel(activeLevel);
+  scheduleNextLocalMidnightCheck();
+})();

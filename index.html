@@ -4,16 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f7f3eb">
-  <meta name="description" content="A cozy, progressive animal Sudoku puzzle. Play through larger boards and welcome new animal friends.">
+  <meta name="description" content="A cozy animal Sudoku puzzle with challenges, daily paw streaks, and a growing animal collection.">
   <title>Bhowdoku — A little animal Sudoku</title>
   <link rel="stylesheet" href="style.css">
+  <script src="storage.js" defer></script>
   <script src="script.js" defer></script>
 </head>
 <body>
   <main class="game-shell">
     <header class="topbar">
       <a class="brand" href="." aria-label="Bhowdoku home"><span class="brand-mark" aria-hidden="true">B</span><span>BHOWDOKU</span></a>
-      <span class="edition">A LITTLE ANIMAL SUDOKU</span>
+      <div class="topbar-right"><span id="streak-pill" class="streak-pill">🐾 <span>0 day streak</span></span><span class="edition">A LITTLE ANIMAL SUDOKU</span></div>
     </header>
     <section class="game-card" aria-labelledby="game-title">
       <div class="intro">
@@ -31,11 +32,15 @@
       </div>
       <div class="puzzle-layout">
         <div class="board-wrap">
+          <div class="board-toolbar">
+            <div id="lives-display" class="lives-display" aria-label="Three lives remaining" aria-live="polite"></div>
+            <p id="challenge-panel" class="challenge-panel" hidden><span id="challenge-icon" aria-hidden="true">🐾</span><span><strong id="challenge-title"></strong><small id="challenge-description"></small></span><span id="challenge-progress" class="challenge-progress"></span></p>
+          </div>
           <div id="board" class="board" role="grid" aria-label="Animal Sudoku board" aria-describedby="game-status"></div>
           <p class="board-note"><span class="note-dot" aria-hidden="true"></span>Some animals are already settled in</p>
         </div>
         <div class="controls">
-          <fieldset class="animal-picker"><legend>Choose an animal</legend><div id="animal-buttons" class="animal-buttons"></div></fieldset>
+          <fieldset class="animal-picker"><legend id="animal-picker-legend">Choose an animal</legend><div id="animal-buttons" class="animal-buttons"></div></fieldset>
           <div class="control-divider"></div>
           <p id="game-status" class="status" role="status" aria-live="polite">Pick an empty square, then choose an animal.</p>
           <div class="utility-buttons">
@@ -49,7 +54,19 @@
         <div class="completion-copy"><strong>Lovely work!</strong><span id="completion-message">Every animal found its place.</span></div>
         <button id="next-level-button" class="next-level-button" type="button">Next level <span aria-hidden="true">→</span></button>
       </div>
+      <section id="game-over" class="game-over" role="alertdialog" aria-labelledby="game-over-title" hidden>
+        <span class="game-over-icon" aria-hidden="true">♡</span>
+        <h2 id="game-over-title">Out of lives</h2>
+        <p id="game-over-message">Your progress and animal collection are safe. Try this puzzle again?</p>
+        <button id="retry-button" class="next-level-button" type="button">Retry this level</button>
+      </section>
     </section>
+    <details class="collection-panel">
+      <summary><span>Animal collection &amp; badges</span><span id="collection-count" class="collection-count">4 / 10 animals</span></summary>
+      <p id="streak-stats" class="streak-stats">0 current · 0 longest · 0 total days played</p>
+      <p id="save-mode-note" class="save-mode-note"></p>
+      <div class="collection-content"><div><h2>Your animals</h2><div id="animal-collection" class="animal-collection"></div></div><div><h2>Badges</h2><div id="badge-collection" class="badge-collection"></div></div></div>
+    </details>
     <footer class="footer"><span>Take your time. Every square counts.</span><span>MADE FOR A QUIET MOMENT <span aria-hidden="true">♡</span></span></footer>
   </main>
 </body>
